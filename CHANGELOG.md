@@ -10,6 +10,28 @@ is listed under `[Unreleased]`.
 
 ## [Unreleased]
 
+### Added
+
+**WordPress plugin `commentator-bridge`** (version 1.10.0)
+
+- Two low-privilege roles, so the app and dashboards no longer need an
+  administrator account. An application password bypasses two-factor sign-in
+  and carries every capability of its account. *Comment moderator*
+  (`commentator_moderator`) can read, moderate, edit and reply to comments
+  and maintain the blocklist, but cannot write or edit posts, upload files or
+  change settings. *Comment viewer* (`commentator_viewer`) can only read
+  `/status` and the new `/recent`.
+- New endpoint `GET /commentator/v1/recent`: the newest approved and pending
+  comments in short form, without e-mail or IP address.
+- Option `commentator_bridge_reply_as`: replies written with the moderator
+  role appear under another account, e.g. the blog owner's (name, avatar,
+  post-author highlight). The writer's own app is still not woken by its reply.
+
+**Android app**
+
+- The blocklist is also available to accounts with the new capability
+  `commentator_blocklist`, not only to administrators.
+
 ### Changed
 
 - The repository moved to the freiversum organization: https://github.com/freiversum/commentator. Old `github.com/linuxundich/commentator` links and clone URLs redirect.

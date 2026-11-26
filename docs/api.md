@@ -225,12 +225,53 @@ requires in the admin.
 
 | Route | Capability | Since |
 |---|---|---|
-| `GET /commentator/v1/status` | `moderate_comments` | 1.0.0 |
+| `GET /commentator/v1/status` | `moderate_comments` or `commentator_view` | 1.0.0 |
+| `GET /commentator/v1/recent` | `moderate_comments` or `commentator_view` | 1.10.0 |
 | `GET /commentator/v1/summary` | `moderate_comments` | 1.0.0 |
 | `POST /commentator/v1/empty` | `moderate_comments` | 1.2.0 |
-| `GET`, `POST`, `DELETE /commentator/v1/blocklist` | `manage_options` | 1.2.0 |
+| `GET`, `POST`, `DELETE /commentator/v1/blocklist` | `manage_options` or `commentator_blocklist` | 1.2.0 |
 | `GET /commentator/v1/team` | `moderate_comments` | 1.4.0 |
 | `POST`, `DELETE /commentator/v1/push` | `moderate_comments` | 1.5.0 |
+
+### Low-privilege roles
+
+An application password bypasses two-factor sign-in and carries every
+capability of its account. The plugin therefore adds two roles, so neither
+the app nor a dashboard has to use an administrator account:
+
+| Role | Capabilities | For |
+|---|---|---|
+| `commentator_moderator` (Comment moderator) | `read`, `moderate_comments`, `commentator_moderate`, `commentator_blocklist` | the app: read, moderate, edit, reply, trash, blocklist |
+| `commentator_viewer` (Comment viewer) | `read`, `commentator_view` | dashboards: `/status` and `/recent` only |
+
+The moderator role cannot write, edit or publish posts, upload files or
+change settings. Core requires `edit_comment` (mapped to `edit_post` of the
+comment's post) to read pending comments and `edit_posts` for the `status`,
+`author_email` and `type` filters of `/wp/v2/comments`. The plugin grants
+`edit_comment` to `commentator_moderate` for regular comments (not notes) and
+`edit_posts` only while a request to `/wp/v2/comments` is running.
+
+Replies from the moderator role appear under the moderator's own account by
+default. To show them under another account, for example the blog owner's,
+set the option `commentator_bridge_reply_as` to that user's ID
+(`wp option update commentator_bridge_reply_as 2`). It applies only to new
+comments, only to accounts with `commentator_moderate` and only when the
+request does not name an author.
+
+### Recent comments
+
+```
+GET /wp-json/commentator/v1/recent?per_page=5
+```
+
+The newest approved and pending comments (1 to 20, default 5), without
+e-mail or IP address:
+
+```json
+[{"id": 123, "post": 45, "post_title": "…", "author_name": "…",
+  "excerpt": "…", "status": "hold", "date_gmt": "2026-11-26T01:00:00+00:00",
+  "link": "https://…/#comment-123"}]
+```
 
 ### Status
 

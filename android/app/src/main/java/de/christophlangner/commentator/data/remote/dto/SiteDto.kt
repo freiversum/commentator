@@ -61,8 +61,11 @@ data class UserDto(
     /**
      * Die Sperrliste ist eine seitenweite Option. Ein Redakteur darf
      * moderieren, aber keine Optionen aendern - dieses Recht trennt beides.
+     * Seit Bridge 1.10.0 gibt die Rolle `commentator_moderator` das eigene
+     * Recht `commentator_blocklist`, ohne `manage_options`.
      */
-    val canManageOptions: Boolean get() = capabilities["manage_options"] == true
+    val canManageOptions: Boolean
+        get() = capabilities["manage_options"] == true || capabilities["commentator_blocklist"] == true
 }
 
 @Serializable

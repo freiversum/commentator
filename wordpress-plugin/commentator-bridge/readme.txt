@@ -4,7 +4,7 @@ Tags: comments, moderation, rest-api
 Requires at least: 6.0
 Tested up to: 6.9
 Requires PHP: 7.4
-Stable tag: 1.9.0
+Stable tag: 1.10.0
 License: MIT
 License URI: https://opensource.org/licenses/MIT
 
@@ -27,7 +27,10 @@ authentication as the core API:
 
 * `GET /status` returns the number of pending comments as well as the ID and
   timestamp of the newest pending comment and of the newest comment overall.
-  Requires `moderate_comments`.
+  Requires `moderate_comments` or `commentator_view`.
+* `GET /recent` returns the newest approved and pending comments in short
+  form (author name, excerpt, post title, status, date, link; no e-mail or
+  IP). Requires `moderate_comments` or `commentator_view`.
 * `GET /summary` returns the comment count per status in a single request.
   Requires `moderate_comments`.
 * `GET /team` lists the roles that may write posts or moderate comments, and
@@ -37,9 +40,26 @@ authentication as the core API:
   Requires `moderate_comments`.
 * `GET`, `POST` and `DELETE /blocklist` read and maintain the
   `disallowed_keys` option, i.e. the blocklist under Settings → Discussion.
-  Requires `manage_options`, because it is a site-wide option.
+  Requires `manage_options`, because it is a site-wide option, or the
+  plugin's own `commentator_blocklist`.
 * `POST` and `DELETE /push` store or remove a UnifiedPush address for the
   signed-in account. Requires `moderate_comments`.
+
+== Low-privilege roles ==
+
+An application password bypasses two-factor sign-in and carries every
+capability of its account. The plugin adds two roles so the app and
+dashboards do not need an administrator account:
+
+* *Comment moderator (Commentator)* (`commentator_moderator`): read, moderate,
+  edit, reply to and trash comments, maintain the blocklist. Cannot write,
+  edit or publish posts, upload files or change settings.
+* *Comment viewer (Commentator)* (`commentator_viewer`): `/status` and
+  `/recent` only, for dashboards.
+
+Replies from the moderator role appear under its own account. To show them
+under another account, set the option `commentator_bridge_reply_as` to that
+user's ID, e.g. `wp option update commentator_bridge_reply_as 2`.
 
 == Instant notifications via UnifiedPush ==
 
@@ -112,6 +132,17 @@ The app detects the plugin automatically by the `commentator/v1` namespace in
 the response from `/wp-json/`.
 
 == Changelog ==
+
+= 1.10.0 =
+* New roles *Comment moderator* and *Comment viewer*, so the app and
+  dashboards can run without an administrator account and its application
+  password.
+* New endpoint `/recent`: the newest comments in short form, readable with
+  the viewer role.
+* `/status` is readable with the viewer role, `/blocklist` with the new
+  capability `commentator_blocklist`.
+* Option `commentator_bridge_reply_as`: replies from the moderator role
+  appear under another account, e.g. the blog owner's.
 
 = 1.9.0 =
 * Moderating a comment through the core REST API (approve, spam, trash) no

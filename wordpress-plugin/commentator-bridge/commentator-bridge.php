@@ -3,7 +3,7 @@
  * Plugin Name:       Commentator Bridge
  * Plugin URI:        https://github.com/freiversum/commentator
  * Description:       Lean REST endpoints for the Commentator Android app: cheap checks for new comments, bulk actions the core API lacks, and optional instant notifications via UnifiedPush.
- * Version:           1.9.0
+ * Version:           1.10.0
  * Requires at least: 6.0
  * Requires PHP:      7.4
  * Author:            Christoph Langner
@@ -27,7 +27,8 @@
  * - /blocklist pflegt die Option `disallowed_keys`, also dieselbe Liste wie
  *   Einstellungen → Diskussion. Verlangt `manage_options`, weil es eine
  *   seitenweite Option ist; ein Redakteur darf moderieren, aber keine
- *   Optionen ändern.
+ *   Optionen ändern. Seit 1.10.0 genügt auch `commentator_blocklist`
+ *   (Rolle commentator_moderator, siehe unten).
  *
  * Seit 1.5.0 kann die App eine UnifiedPush-Adresse hinterlegen (/push). Bei
  * jedem neuen Kommentar, der nicht als Spam erkannt wurde und nicht vom
@@ -60,7 +61,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 	exit;
 }
 
-const COMMENTATOR_BRIDGE_VERSION   = '1.9.0';
+const COMMENTATOR_BRIDGE_VERSION   = '1.10.0';
 const COMMENTATOR_BRIDGE_NAMESPACE = 'commentator/v1';
 
 /** Wie viele Kommentare eine Anfrage an /empty höchstens löscht. */
@@ -97,6 +98,43 @@ add_action( 'edit_user_profile', 'commentator_bridge_profile_section' );
 add_action( 'admin_post_commentator_push_remove', 'commentator_bridge_profile_remove' );
 add_action( 'admin_post_commentator_push_test', 'commentator_bridge_profile_test' );
 add_filter( 'rest_preprocess_comment', 'commentator_bridge_keep_author_origin', 10, 2 );
+add_filter( 'rest_preprocess_comment', 'commentator_bridge_reply_as', 20, 2 );
+add_action( 'init', 'commentator_bridge_register_roles' );
+add_filter( 'map_meta_cap', 'commentator_bridge_map_meta_cap', 10, 4 );
+add_filter( 'user_has_cap', 'commentator_bridge_comment_route_caps', 10, 1 );
+add_filter( 'rest_pre_dispatch', 'commentator_bridge_note_route', 10, 3 );
+
+/*
+ * Seit 1.10.0: Rollen mit wenig Rechten.
+ *
+ * Ein Anwendungspasswort umgeht die Zwei-Faktor-Anmeldung und hat alle Rechte
+ * seines Kontos. Hängt die App oder ein Dashboard am Admin-Konto, öffnet ein
+ * verlorenes Passwort das ganze Blog. Deshalb zwei eigene Rollen:
+ *
+ * - commentator_moderator: moderiert, antwortet und pflegt die Sperrliste,
+ *   darf aber keine Beiträge schreiben oder ändern. Der Kern verlangt fürs
+ *   Lesen wartender Kommentare `edit_comment`, das er auf `edit_post` des
+ *   Beitrags abbildet, und für den Filter `status` das Recht `edit_posts`.
+ *   Beides gibt das Plugin dieser Rolle nur für Kommentare: `edit_comment`
+ *   über map_meta_cap, `edit_posts` nur innerhalb von /wp/v2/comments.
+ * - commentator_viewer: liest nur /status und /recent, etwa für ein
+ *   Dashboard. Ändern kann es nichts.
+ */
+
+/** Moderieren über die App, ohne Beiträge bearbeiten zu dürfen. */
+const COMMENTATOR_BRIDGE_CAP_MODERATE = 'commentator_moderate';
+
+/** Sperrliste (disallowed_keys) pflegen, ohne manage_options. */
+const COMMENTATOR_BRIDGE_CAP_BLOCKLIST = 'commentator_blocklist';
+
+/** Nur /status und /recent lesen. */
+const COMMENTATOR_BRIDGE_CAP_VIEW = 'commentator_view';
+
+/** Höchstzahl Kommentare, die /recent liefert. */
+const COMMENTATOR_BRIDGE_RECENT_MAX = 20;
+
+/** Option: Kennung des Kontos, unter dem Antworten der Moderatoren-Rolle erscheinen (0 = eigenes Konto). */
+const COMMENTATOR_BRIDGE_REPLY_AS = 'commentator_bridge_reply_as';
 
 /**
  * Englisch im Code, Übersetzungen unter languages/. WordPress wählt sie nach
@@ -113,7 +151,25 @@ function commentator_bridge_register_routes(): void {
 		array(
 			'methods'             => WP_REST_Server::READABLE,
 			'callback'            => 'commentator_bridge_status',
-			'permission_callback' => 'commentator_bridge_can_moderate',
+			'permission_callback' => 'commentator_bridge_can_view',
+		)
+	);
+
+	register_rest_route(
+		COMMENTATOR_BRIDGE_NAMESPACE,
+		'/recent',
+		array(
+			'methods'             => WP_REST_Server::READABLE,
+			'callback'            => 'commentator_bridge_recent',
+			'permission_callback' => 'commentator_bridge_can_view',
+			'args'                => array(
+				'per_page' => array(
+					'type'    => 'integer',
+					'default' => 5,
+					'minimum' => 1,
+					'maximum' => COMMENTATOR_BRIDGE_RECENT_MAX,
+				),
+			),
 		)
 	);
 
@@ -265,7 +321,7 @@ function commentator_bridge_keep_author_origin( $prepared_comment, WP_REST_Reque
 }
 
 function commentator_bridge_can_manage_options(): bool {
-	return current_user_can( 'manage_options' );
+	return current_user_can( 'manage_options' ) || current_user_can( COMMENTATOR_BRIDGE_CAP_BLOCKLIST );
 }
 
 /**
@@ -274,6 +330,168 @@ function commentator_bridge_can_manage_options(): bool {
  */
 function commentator_bridge_can_moderate(): bool {
 	return current_user_can( 'moderate_comments' );
+}
+
+/** Lesen ohne Moderationsrecht: /status und /recent. */
+function commentator_bridge_can_view(): bool {
+	return current_user_can( 'moderate_comments' ) || current_user_can( COMMENTATOR_BRIDGE_CAP_VIEW );
+}
+
+/**
+ * Legt die beiden Rollen an bzw. bringt ihre Rechte auf Stand. Läuft nur,
+ * wenn sich die Fassung der Rollen geändert hat; je Installation, weil
+ * Rollen in den Optionen der Installation stehen (auch bei geteilter
+ * Benutzertabelle).
+ */
+function commentator_bridge_register_roles(): void {
+	$version = '1';
+	if ( get_option( 'commentator_bridge_roles' ) === $version ) {
+		return;
+	}
+	$roles = array(
+		'commentator_moderator' => array(
+			'name' => 'Comment moderator (Commentator)',
+			'caps' => array(
+				'read'                           => true,
+				'moderate_comments'              => true,
+				COMMENTATOR_BRIDGE_CAP_MODERATE  => true,
+				COMMENTATOR_BRIDGE_CAP_BLOCKLIST => true,
+			),
+		),
+		'commentator_viewer'    => array(
+			'name' => 'Comment viewer (Commentator)',
+			'caps' => array(
+				'read'                      => true,
+				COMMENTATOR_BRIDGE_CAP_VIEW => true,
+			),
+		),
+	);
+	foreach ( $roles as $slug => $def ) {
+		remove_role( $slug );
+		add_role( $slug, $def['name'], $def['caps'] );
+	}
+	update_option( 'commentator_bridge_roles', $version, true );
+}
+
+/**
+ * `edit_comment` für die Moderatoren-Rolle: Der Kern bildet es auf
+ * `edit_post` des Beitrags ab, die Rolle soll aber keine Beiträge ändern.
+ * Notizen (Kommentartyp `note`) bleiben redaktionell und unberührt.
+ *
+ * @param string[] $caps
+ * @param string   $cap
+ * @param int      $user_id
+ * @param mixed[]  $args
+ * @return string[]
+ */
+function commentator_bridge_map_meta_cap( $caps, $cap, $user_id, $args ) {
+	if ( 'edit_comment' !== $cap || empty( $args[0] ) ) {
+		return $caps;
+	}
+	$user = get_userdata( (int) $user_id );
+	if ( ! $user || empty( $user->allcaps[ COMMENTATOR_BRIDGE_CAP_MODERATE ] ) ) {
+		return $caps;
+	}
+	$comment = get_comment( (int) $args[0] );
+	if ( ! $comment || 'note' === $comment->comment_type ) {
+		return $caps;
+	}
+	return array( COMMENTATOR_BRIDGE_CAP_MODERATE );
+}
+
+/**
+ * Merkt sich, ob die aktuelle REST-Anfrage /wp/v2/comments gilt.
+ *
+ * @param mixed           $result
+ * @param WP_REST_Server  $server
+ * @param WP_REST_Request $request
+ * @return mixed
+ */
+function commentator_bridge_note_route( $result, $server, $request ) {
+	$GLOBALS['commentator_bridge_comment_route'] = 0 === strpos( (string) $request->get_route(), '/wp/v2/comments' );
+	return $result;
+}
+
+/**
+ * `edit_posts` für die Moderatoren-Rolle, aber nur in /wp/v2/comments: Dort
+ * verlangt der Kern es für die Filter `status`, `author_email` und `type`.
+ * Außerhalb davon kann die Rolle weder Entwürfe anlegen noch ins Backend.
+ *
+ * @param array<string,bool> $allcaps
+ * @return array<string,bool>
+ */
+function commentator_bridge_comment_route_caps( $allcaps ) {
+	if ( ! empty( $allcaps[ COMMENTATOR_BRIDGE_CAP_MODERATE ] ) && ! empty( $GLOBALS['commentator_bridge_comment_route'] ) ) {
+		$allcaps['edit_posts'] = true;
+	}
+	return $allcaps;
+}
+
+/**
+ * Antworten der Moderatoren-Rolle unter einem anderen Konto zeigen.
+ *
+ * Wer die App mit einem eigenen Konto mit wenig Rechten betreibt, will
+ * trotzdem unter seinem Namen antworten (Name, Gravatar, Kennzeichnung als
+ * Autor des Beitrags). Ist die Option commentator_bridge_reply_as gesetzt,
+ * erscheinen neue Kommentare dieser Rolle als Kommentare jenes Kontos. Gilt
+ * nur beim Anlegen, nur für Konten mit commentator_moderate und nur, wenn der
+ * Aufrufer keinen Autor angegeben hat.
+ *
+ * @param array<string,mixed>|WP_Error $prepared_comment
+ * @return array<string,mixed>|WP_Error
+ */
+function commentator_bridge_reply_as( $prepared_comment, WP_REST_Request $request ) {
+	if ( ! is_array( $prepared_comment ) || ! empty( $request['id'] ) || ! empty( $request['author'] ) ) {
+		return $prepared_comment;
+	}
+	if ( ! current_user_can( COMMENTATOR_BRIDGE_CAP_MODERATE ) || current_user_can( 'manage_options' ) ) {
+		return $prepared_comment;
+	}
+	$target = get_userdata( (int) get_option( COMMENTATOR_BRIDGE_REPLY_AS, 0 ) );
+	if ( ! $target ) {
+		return $prepared_comment;
+	}
+	$GLOBALS['commentator_bridge_reply_origin'] = get_current_user_id();
+
+	$prepared_comment['user_id']              = (int) $target->ID;
+	$prepared_comment['comment_author']       = $target->display_name;
+	$prepared_comment['comment_author_email'] = $target->user_email;
+	$prepared_comment['comment_author_url']   = $target->user_url;
+	return $prepared_comment;
+}
+
+/**
+ * Die letzten Kommentare (freigegeben und wartend) in knapper Form, für
+ * Dashboards mit der Rolle commentator_viewer. Ohne E-Mail und IP.
+ */
+function commentator_bridge_recent( WP_REST_Request $request ): WP_REST_Response {
+	$n        = max( 1, min( COMMENTATOR_BRIDGE_RECENT_MAX, (int) $request['per_page'] ) );
+	$comments = get_comments(
+		array(
+			'status'        => 'all',
+			'number'        => $n,
+			'orderby'       => 'comment_date_gmt',
+			'order'         => 'DESC',
+			'type__not_in'  => array( 'note' ),
+			'no_found_rows' => true,
+		)
+	);
+	$out = array();
+	foreach ( $comments as $c ) {
+		$out[] = array(
+			'id'          => (int) $c->comment_ID,
+			'post'        => (int) $c->comment_post_ID,
+			'post_title'  => html_entity_decode( get_the_title( (int) $c->comment_post_ID ), ENT_QUOTES, 'UTF-8' ),
+			'author_name' => $c->comment_author,
+			'excerpt'     => wp_html_excerpt( $c->comment_content, 200, '…' ),
+			'status'      => '1' === (string) $c->comment_approved ? 'approved' : 'hold',
+			'date_gmt'    => mysql_to_rfc3339( $c->comment_date_gmt ),
+			'link'        => get_comment_link( $c ),
+		);
+	}
+	$response = new WP_REST_Response( $out );
+	$response->header( 'Cache-Control', 'no-store, private' );
+	return $response;
 }
 
 /**
@@ -759,7 +977,10 @@ function commentator_bridge_push_new_comment( $comment_id, $comment ): void {
 		return;
 	}
 
-	commentator_bridge_push_wake( (int) $comment->user_id, 'new', 'high', false );
+	// Antwort über commentator_bridge_reply_as: Der Kommentar trägt das andere
+	// Konto, geweckt werden soll aber das Konto, das ihn geschrieben hat, nicht.
+	$skip = (int) ( $GLOBALS['commentator_bridge_reply_origin'] ?? $comment->user_id );
+	commentator_bridge_push_wake( $skip, 'new', 'high', false );
 }
 
 /**
