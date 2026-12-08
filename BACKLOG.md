@@ -241,6 +241,11 @@ at the end were added later.
 - [ ] **P2** Go to the next pending comment after an action
 - [ ] **P3** When blocking, mark all previous comments from the sender as
       spam
+- [ ] **P1** Make commenters' links tappable to check them in the browser
+      *Covers the author's website (`author_url`) and links in the comment
+      text. Whether a link leads somewhere dubious is often the deciding
+      question for spam. Show the full target address before opening, so a
+      link text can't disguise where it goes.*
 
 ---
 
@@ -289,6 +294,22 @@ at the end were added later.
 
 ---
 
+## WordPress plugin
+
+- [ ] **P1** Release an app version with the blocklist for
+      `commentator_blocklist` (committed in bed8dab), then switch the
+      linuxundich.de account in the app to the new *Comment moderator* role
+      (bridge 1.10.0 is live there)
+
+- [ ] **P2** Publish `commentator-bridge` in the WordPress.org plugin
+      directory
+      *Needs a `readme.txt` in the directory format, a GPL-compatible
+      license, assets (banner, icon, screenshots) and a review by the plugin
+      team. Updates then come via SVN instead of a manual upload; the
+      PlanetFOSS plugin already took this route.*
+
+---
+
 ## Technical debt and maintenance
 
 - [ ] **P1** Raise Kotlin to 2.4 as soon as KSP supports it
@@ -323,3 +344,7 @@ at the end were added later.
       benefit here at present.*
 - [ ] **P3** Signing configuration and reproducible release build
 - [ ] **P3** Continuous integration for build, lint and tests
+
+## GitHub presentation
+
+- [ ] Social preview image with the next update: a screenshot or a designed card of the app, 1280×640 PNG (2:1), under 1 MB, keep text and key content in the centre with ~40 px margin. Keep the source in the repo (`docs/social-preview.png`). Upload by hand under *Settings* | *General* | *Social preview* (there is no API for it). GitHub shows it on topic pages (github.com/topics/…), in Explore, and as the link card on Mastodon, Bluesky and in chats.
